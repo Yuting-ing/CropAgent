@@ -1,0 +1,74 @@
+﻿# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Local data and experiment outputs
+data/raw/
+data/processed/
+outputs/
+
+# Boundary data: keep only the file currently required by boundary_service
+data/boundaries/*
+!data/boundaries/新疆维吾尔自治区_市.geojson
+
+# Model weights and checkpoints
+models/*
+!models/.gitkeep
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Additional Python environments
+.venv_prithvi/
+env/
+
+# User uploads and raster imagery
+uploads/
+*.tif
+*.tiff
+
+# Databases and logs
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# Model files
+*.bin
+
+# Frontend build artifacts
+node_modules/
+dist/
+build/
+
+# Temporary files
+*.tmp
+*.bak
+
+# SQLite temporary files
+*.sqlite-*
+*-shm
+*-wal
