@@ -16,7 +16,8 @@ CropAgent 是一个面向农业遥感场景的智能体系统，集成大语言�
 - **遥感影像上传**：支持 GeoTIFF 影像上传及基础格式检查。
 - **多时相影像处理**：支持多时相遥感数据检查和模型输入数据组织。
 - **农作物语义分类**：集成 Prithvi 多时相作物分类模型，生成分类 GeoTIFF。
-- **分类结果可视化**：前端展示分类地图、类别图例及像元统计信息。
+- **分类结果可视化**：前端展示分类地图、类别图例及像元统计信息；
+- **数据准备管线（第一块技能）**：支持 Sentinel-2 L2A STAC 检索、资产下载、SCL 云掩膜/预处理、多景拼接/合成、县域裁剪与数据清单，见 [tools/data_pipeline/README.md](./tools/data_pipeline/README.md)。
 - **会话记忆**：使用 SQLite 保存 Agent 会话状态。
 
 ## 2. 系统架构
@@ -87,6 +88,7 @@ CropAgent 是一个面向农业遥感场景的智能体系统，集成大语言�
 - Vite
 - Leaflet
 - Rasterio
+- Shapely
 - NumPy
 - SQLite
 - DeepSeek API
@@ -276,7 +278,110 @@ http://127.0.0.1:8000/docs
 http://127.0.0.1:8001/docs
 ```
 
-## 9. 模型能力与当前限制
+## 9. 数据准备管线（第一块技能）
+
+面向农科院反馈的“影像获取、预处理、拼接、县域裁剪”第一块能力，仓库新增可独立运行的数据准备管线：
+
+```text
+STAC 检索 → 下载 → SCL 云掩膜/预处理 → 多景拼接/合成 → 县域裁剪 → 数据清单
+```
+
+- **数据源**：Sentinel-2 L2A（Copernicus Data Space STAC）；
+- **默认波段**：`B02/B03/B04/B08`；`SCL` 用于云掩膜，默认掩膜类别 `0/1/3/8/9/10/11`；
+- **拼接方式**：`median`、`mean`、`first`、`max`、`min`；云掩膜和无效像元不参与合成；
+- **边界**：优先使用内置新疆地市 GeoJSON（EPSG:4490），也可通过 `--boundary-geojson` 提供自定义县域；
+- **输出**：`raw/`、`preprocessed/`、`mosaic/`、`clip/`、`data_manifest.json`；
+- **范围边界**：当前 v1 仅支持 Sentinel-2 L2A；云掩膜基于 SCL，不做正式大气/BRDF 校正。数据准备完成不等于完成作物分类、分层地物分类或表型反演。
+
+### 9.1 CLI 运行
+
+在线 STAC 检索和数据准备（需要网络可用）：
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -X utf8 tools/run_data_pipeline.py `
+  --region 喀什地区 `
+  --start-date 2026-04-01 `
+  --end-date 2026-09-30 `
+  --cloud-cover 20 `
+  --max-scenes 3 `
+  --mosaic-method median `
+  --output-dir outputs/data_pipeline/kashgar_demo
+```
+
+> **CDSE 下载认证提示**：Copernicus Data Space 的 STAC 检索是公开的，但 STAC 返回的资产通常是 `s3://eodata/...`，管线会自动切换到资产的 `alternate.https` 地址；下载这些 CDSE 资产通常仍需要 OIDC Token。请在本机终端设置环境变量 `CDSE_ACCESS_TOKEN`（或 `CDSE_TOKEN`）后重试，不要把 Token 写入代码、日志或 Git。没有 Token 时下载阶段会返回明确的认证错误；也可以使用 `--scenes-json` 提供本地文件、`file://` 或公开 HTTP(S) 资产完成离线验证。
+
+离线/可复现运行（场景资产可以是本地文件、`file://` URI 或 HTTP(S) URL）：
+
+```powershell
+python -X utf8 tools/run_data_pipeline.py `
+  --scenes-json path\to\scenes.json `
+  --boundary-geojson path\to\county.geojson `
+  --boundary-crs EPSG:4326 `
+  --output-dir outputs/data_pipeline/offline_demo
+```
+
+`--scenes-json` 可以是场景数组，或包含 `products`/`scenes`/`items`/`features` 数组的对象；STAC 常见资产键 `B02_10m`、`B03_10m`、`B04_10m`、`B08_10m`、`SCL_20m` 会自动解析。若使用 `--bbox` 只做检索，仍需额外提供 `--region` 或 `--boundary-geojson` 才能执行县域裁剪。
+
+### 9.2 Python API 与 Agent 工具
+
+```python
+from tools.data_pipeline import run_data_pipeline, search_stac_scenes
+
+search = search_stac_scenes(
+    region="喀什地区",
+    start_date="2026-04-01",
+    end_date="2026-09-30",
+    max_results=3,
+)
+
+result = run_data_pipeline(
+    region="喀什地区",
+    start_date="2026-04-01",
+    end_date="2026-09-30",
+    cloud_cover=20,
+    max_scenes=3,
+    output_dir="outputs/data_pipeline/kashgar_demo",
+)
+```
+
+Agent 侧已注册两个新工具：
+
+- `search_stac_scenes`：检索 Sentinel-2 L2A 场景；
+- `run_remote_sensing_data_pipeline`：执行完整的数据准备六步管线。
+
+当缺少区域/日期或管线返回 `status=error` 时，Agent 必须追问或如实报告 `stage`/`message`，不能编造输出路径。
+
+### 9.3 输出目录与字段
+
+```text
+outputs/data_pipeline/<run_id>/
+├── data_manifest.json
+├── search_results.json
+├── raw/<scene_id>/{B02,B03,B04,B08,SCL}.tif
+├── raw/download_report.json
+├── preprocessed/<scene_id>/preprocessed.tif
+├── preprocessed/<scene_id>/cloud_mask.tif
+├── preprocessed/<scene_id>/preprocess_report.json
+├── preprocessed/preprocess_report.json
+├── mosaic/mosaic.tif
+├── mosaic/mosaic_report.json
+├── clip/county_clip.tif
+└── clip/clip_report.json
+```
+
+- `cloud_mask.tif`：`1=被掩膜（云/云影/雪/无效）`，`0=清晰`；
+- `preprocessed.tif`、`mosaic.tif`：float32，默认 NoData `-9999`；
+- `data_manifest.json`：记录管线的参数、各阶段状态、文件路径、大小、SHA256、统计和已知限制。
+
+### 9.4 测试
+
+```powershell
+python -X utf8 -m pytest tests/test_data_pipeline.py -q
+```
+
+合成场景端到端测试覆盖：STAC 结果规范化、HTTP/file URI 下载、SCL 云掩膜、20m→10m 波段对齐、median 拼接、WGS84 边界到 UTM 的重投影、县域裁剪、数据清单和错误阶段记录。详细说明见 [tools/data_pipeline/README.md](./tools/data_pipeline/README.md)。
+## 10. 模型能力与当前限制
 
 本项目采用 Prithvi 多时相作物分类模型。模型输出 13 类地物语义分类结果，类别包括：
 
@@ -303,7 +408,7 @@ http://127.0.0.1:8001/docs
 5. 当前 Agent 已验证工具选择、并行调用和连续调用能力，但完整的遥感业务任务自主调度仍需进一步测试。
 6. 数据集搜索工具目前提供候选数据集检索，检索结果不能直接视为已经通过模型输入兼容性验证。
 
-## 10. 后续开发计划
+## 11. 后续开发计划
 
 - 完善公开农业遥感数据集检索与自动验证能力。
 - 优化多时相遥感影像预处理流程。
@@ -312,7 +417,7 @@ http://127.0.0.1:8001/docs
 - 引入地面样本，开展区域分类精度评估。
 - 探索作物分类结果与农业统计分析的结合。
 
-## 11. License
+## 12. License
 
 本项目代码的许可证及第三方模型、数据集、行政区边界数据的使用和再分发条件需要分别确认。
 
