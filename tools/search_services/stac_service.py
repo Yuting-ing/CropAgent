@@ -7,6 +7,10 @@ CDSE_SESSION = requests.Session()
 CDSE_SESSION.trust_env = False
 
 STAC_SEARCH_URL = "https://stac.dataspace.copernicus.eu/v1/search"
+SENTINEL2_SELECTED_ASSETS = (
+    "B02_10m", "B03_10m", "B04_10m", "B08_10m",
+    "B11_20m", "B12_20m", "SCL_20m", "TCI_10m",
+)
 
 
 def search_satellite_images(
@@ -180,6 +184,11 @@ def search_satellite_images(
                 properties = item.get("properties", {})
                 assets = item.get("assets", {})
 
+                selected_assets = {
+                    name: asset
+                    for name, asset in assets.items()
+                    if name in SENTINEL2_SELECTED_ASSETS
+                }
                 product = {
                     "id": item_id,
                     "datetime": properties.get("datetime"),
@@ -189,17 +198,21 @@ def search_satellite_images(
                     "geometry": item_geometry,
                     "assets": {
                         name: asset.get("href")
-                        for name, asset in assets.items()
-                        if name in [
-                            "B02_10m",
-                            "B03_10m",
-                            "B04_10m",
-                            "B08_10m",
-                            "B11_20m",
-                            "B12_20m",
-                            "SCL_20m",
-                            "TCI_10m"
-                        ]
+                        for name, asset in selected_assets.items()
+                    },
+                    "asset_metadata": {
+                        name: {
+                            "href": asset.get("href"),
+                            "alternate_https": (
+                                (asset.get("alternate") or {}).get("https") or {}
+                            ).get("href"),
+                            "type": asset.get("type"),
+                            "title": asset.get("title"),
+                            "file_size": asset.get("file:size"),
+                            "file_checksum": asset.get("file:checksum"),
+                            "auth_refs": asset.get("auth:refs") or [],
+                        }
+                        for name, asset in selected_assets.items()
                     }
                 }
 
